@@ -1,0 +1,12 @@
+{
+  "name": "@twobitedd/ergo-games-rng-client",
+  "version": "0.1.0",
+  "description": "Client + independent verifier for the ERGO.games provably-fair RNG (ergo-games-rng)",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "engines": { "node": ">=20" },
+  "scripts": { "build": "tsc -p tsconfig.json" },
+  "files": ["dist", "README.md"]
+}

@@ -1,0 +1,151 @@
+openapi: 3.1.0
+info:
+  title: ergo-games-rng
+  version: 1.0.0
+  description: |
+    ERGO.games provably-fair RNG. Every draw returns a proof anyone can recompute
+    (scheme `ergo-vrf-oracle/entropy-mix-v1`); see the SDK's `verifyDraw` for a reference verifier.
+
+    Access: `RNG_ACCESS=off` (default) needs no key. With `RNG_ACCESS=keys`, `POST /v1/rng/draw`
+    needs `Authorization: Bearer <key>` and keyed purposes are namespaced `ext.<keyId>.<purpose>`.
+    Every read/verify route stays public in all modes.
+
+    Stability: the strings `co2t-rng:v1:` (domain tag), `co2t-rng-` (roundId), the operator ids
+    and `ergo-rng:draw:v1|` (epoch leaves) are part of the v1 scheme and never change.
+servers:
+  - url: http://localhost:4400
+    description: Direct (self-hosted)
+paths:
+  /health:
+    get:
+      summary: Service health
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  service: { type: string, example: ergo-games-rng }
+                  mode: { type: string, enum: [chain, oracle], description: '"dev" before 2026-11-11 (same as chain)' }
+                  uptimeSeconds: { type: integer }
+  /v1/rng/draw:
+    post:
+      summary: Make a draw
+      security: [{}, { bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DrawRequest" }
+      responses:
+        "200": { description: Finalized draw, content: { application/json: { schema: { $ref: "#/components/schemas/Draw" } } } }
+        "202": { description: Pending (oracle mode, or block "next" waiting for its block) }
+        "401": { description: API key missing or unknown (RNG_ACCESS=keys) }
+        "403": { description: Purpose or block rule not allowed for this key }
+        "429": { description: Per-key rate limit }
+  /v1/rng/requests/{requestId}:
+    get:
+      summary: A draw by id
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      responses:
+        "200": { description: Draw, content: { application/json: { schema: { $ref: "#/components/schemas/Draw" } } } }
+        "404": { description: Not found }
+  /v1/rng/verify/{requestId}:
+    get:
+      summary: Server-side verification report (verify locally with the SDK too)
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      responses:
+        "200": { description: Verification checks }
+  /v1/rng/anchors:
+    get:
+      summary: Every hash-chain anchor the service has published (trust roots)
+      responses:
+        "200": { description: Anchors }
+  /v1/rng/chain:
+    get:
+      summary: Current hash chain (anchor, length, remaining)
+      responses:
+        "200": { description: Chain info }
+  /v1/rng/beacon:
+    get:
+      summary: Ergo block beacon status
+      responses:
+        "200": { description: Beacon status }
+  /v1/rng/epochs:
+    get:
+      summary: Closed epochs (Merkle roots of draws), with their on-chain anchor transactions
+      parameters: [{ name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }]
+      responses:
+        "200": { description: Epochs }
+  /v1/rng/epochs/{epoch}:
+    get:
+      summary: One epoch with its leaves
+      parameters: [{ name: epoch, in: path, required: true, schema: { type: integer } }]
+      responses:
+        "200": { description: Epoch }
+  /v1/rng/requests/{requestId}/inclusion:
+    get:
+      summary: Merkle inclusion proof of a draw in its epoch
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      responses:
+        "200": { description: Inclusion proof or status open }
+  /v1/rng/access:
+    get:
+      summary: Access mode (off | keys) and number of active keys; no secrets
+      responses:
+        "200": { description: Access status }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, description: "API key (RNG_ACCESS=keys only)" }
+  parameters:
+    requestId: { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+  schemas:
+    DrawRequest:
+      type: object
+      properties:
+        purpose: { type: string, default: generic }
+        clientSeed: { type: string, maxLength: 128, description: "Committed into the proof as sha256(clientSeed)" }
+        count: { type: integer, minimum: 1, maximum: 256, default: 1 }
+        min: { type: integer, default: 1 }
+        max: { type: integer, default: 6 }
+        block: { type: string, enum: [latest, next], default: latest, description: '"next" waits ~2 min for the next Ergo block; needs clientSeed' }
+    Draw:
+      type: object
+      required: [requestId, mode, status, purpose, count, min, max, roundId]
+      properties:
+        requestId: { type: string, format: uuid }
+        mode: { type: string, enum: [chain, oracle] }
+        status: { type: string, enum: [finalized, pending, error] }
+        purpose: { type: string }
+        clientSeed: { type: string }
+        count: { type: integer }
+        min: { type: integer }
+        max: { type: integer }
+        values: { type: array, items: { type: integer } }
+        seedHex: { type: string, pattern: "^[0-9a-f]{64}$" }
+        roundId: { type: string }
+        proof:
+          type: object
+          properties:
+            scheme: { type: string, const: ergo-vrf-oracle/entropy-mix-v1 }
+            roundId: { type: string }
+            entropyDomainTag: { type: string }
+            contributions:
+              type: array
+              items: { type: object, properties: { operatorId: { type: string }, entropyHex: { type: string } } }
+            chain:
+              type: object
+              properties:
+                index: { type: integer }
+                elementHex: { type: string }
+                prevHex: { type: string }
+                anchorHex: { type: string }
+                chainLength: { type: integer }
+            block:
+              type: object
+              properties:
+                rule: { type: string, enum: [latest, next] }
+                height: { type: integer }
+                headerId: { type: string }
